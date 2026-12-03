@@ -1,0 +1,44 @@
+name: T32 synthetic pilot
+on:
+  pull_request:
+    branches: [t32-pilot-20261202]
+  push:
+    branches: [t32-pilot-20261202]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: t32-pilot-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the synthetic fixture
+        run: |
+          git rev-parse HEAD
+          python3 -c 'import json; assert json.load(open("t32-pilot/health.json")) == {"service":"t32-pilot","fixture":"synthetic-24","ok":True}'
+  deploy:
+    name: t32-pilot-deploy
+    if: github.event_name == 'push'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: t32-pilot
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start and probe the isolated HTTP service
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m http.server 8032 --bind 127.0.0.1 --directory t32-pilot > "$RUNNER_TEMP/t32-service.log" 2>&1 &
+          service_pid=$!
+          trap 'kill "$service_pid" 2>/dev/null || true' EXIT
+          for i in {1..20}; do
+            if curl --fail --silent --output "$RUNNER_TEMP/t32-health.json" http://127.0.0.1:8032/health.json; then break; fi
+            sleep 0.2
+          done
+          kill -0 "$service_pid"
+          cmp t32-pilot/health.json "$RUNNER_TEMP/t32-health.json"
+          printf 'Live service probe passed for %s\n' "$GITHUB_SHA"
+          cat "$RUNNER_TEMP/t32-health.json"
