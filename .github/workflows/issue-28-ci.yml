@@ -2,7 +2,7 @@ name: Issue 28 waitlist acceptance
 on:
   pull_request:
     branches: [task/t32-issue-28-pilot]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [task/t32-issue-28-pilot]
     paths: [.github/pilot/issue-28-ci-request]
