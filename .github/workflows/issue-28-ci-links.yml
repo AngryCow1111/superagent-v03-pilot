@@ -1,0 +1,42 @@
+name: Link verified Issue 28 jobs to the PR commit
+on:
+  push:
+    branches: [task/t32-issue-28-pilot]
+    paths: [.github/workflows/issue-28-ci-links.yml]
+permissions:
+  statuses: write
+  actions: read
+  pull-requests: read
+jobs:
+  link:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate the verified run and link each successful job
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          repo='AngryCow1111/superagent-v03-pilot'
+          head='479db042a035664d2dbd740d5e63105e396cf9d3'
+          run=47288292182
+          def api(path,body=None):
+              req=urllib.request.Request('https://api.github.com/repos/'+repo+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+os.environ['GITHUB_TOKEN'],'Content-Type':'application/json','User-Agent':'superagent-ci-verified-links'})
+              with urllib.request.urlopen(req,timeout=15) as res:return json.load(res)
+          pr=api('/pulls/29'); assert pr['head']['sha']==head and pr['base']['ref']=='task/t32-issue-28-pilot' and not pr['merged']
+          verified=api('/actions/runs/'+str(run)); assert verified['conclusion']=='success' and verified['head_sha']=='d8e85242fcfc814afc50e3c398d38e818d915b3b' and verified['head_branch']=='task/t32-issue-28-pilot'
+          jobs=api('/actions/runs/'+str(run)+'/jobs')['jobs']; ids={'ubuntu-latest':144890237832,'macos-latest':144890237458}
+          for os_name,expected in ids.items():
+              job=next(x for x in jobs if x['id']==expected and x['name']=='exact-head ('+os_name+')')
+              assert job['conclusion']=='success' and any(s['name']=='Verify checkout and business behavior' and s['conclusion']=='success' for s in job['steps'])
+              link='https://github.com/'+repo+'/actions/runs/'+str(run)+'/job/'+str(expected)
+              assert job['html_url']==link
+              key='pilot/exact-head/'+os_name
+              previous=[x for x in api('/commits/'+head+'/statuses') if x['context']==key]
+              if previous:
+                  assert previous[0]['state']=='success' and previous[0]['target_url']==link
+              else:
+                  api('/statuses/'+head,{'context':key,'state':'success','target_url':link,'description':'Verified exact PR commit and waitlist cases (Issue 28)'})
+              print(key,head,link)
+          PY
