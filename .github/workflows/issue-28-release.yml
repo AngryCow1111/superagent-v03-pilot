@@ -1,0 +1,89 @@
+name: Issue 28 verified test deployment
+on:
+  push:
+    branches: [task/t32-issue-28-pilot]
+    paths: [.github/workflows/issue-28-release.yml]
+permissions:
+  contents: read
+  deployments: write
+  pull-requests: read
+  actions: read
+concurrency:
+  group: superagent-issue-28-deployment
+  cancel-in-progress: false
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      RELEASE_SHA: 1e00bb0347f9e9a56c170235149f237153266e10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+      - name: Verify real public code and record exact GitHub deployment
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          python3 - <<'PYTHON'
+          """Publish exactly the pinned Issue 28 deployment once and verify GitHub's receipt."""
+          import hashlib, json, os, re, time
+          from pathlib import Path
+          from urllib.request import Request, urlopen
+
+          repo = 'AngryCow1111/superagent-v03-pilot'
+          branch = 'task/t32-issue-28-pilot'
+          environment = 'sa-formal-issue-28'
+          url = 'https://124.222.55.211/pilot/issue-28/'
+          head = '479db042a035664d2dbd740d5e63105e396cf9d3'
+          revision = os.environ['RELEASE_SHA']
+          base = 'https://api.github.com/repos/'+repo
+          if not re.fullmatch('[0-9a-f]{40}',revision) or os.environ.get('GITHUB_REPOSITORY')!=repo or os.environ.get('GITHUB_REF')!='refs/heads/'+branch:
+              raise SystemExit('Unexpected repository, release SHA or publishing branch')
+
+          def api(path, body=None):
+              request = Request(base+path, data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+os.environ['GITHUB_TOKEN'],'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json','User-Agent':'SuperAgent-pilot-deployment'})
+              with urlopen(request,timeout=20) as reply:
+                  return json.load(reply)
+
+          def public(path):
+              with urlopen(Request(url+path,headers={'User-Agent':'SuperAgent-pilot-health-check'}),timeout=20) as res:
+                  if res.geturl()!=url+path or res.status!=200:
+                      raise SystemExit('Wrong preview location')
+                  return res.read(131072)
+
+          pr = api('/pulls/29')
+          if not (pr.get('merged') and pr['base']['ref']==branch and pr['head']['sha']==head and pr['merge_commit_sha']==revision and 'Refs #28' in pr['body']):
+              raise SystemExit('PR identity, base, head or merge commit differs')
+          if not (('/commit/'+revision).encode() in public('') and public('eligibility.mjs') == Path('src/eligibility.mjs').read_bytes()):
+              raise SystemExit('Public website does not serve the exact real merge')
+          for filename in ['style.css','app.mjs']:
+              if not public(filename):raise SystemExit('Empty public asset')
+          ci=api('/actions/runs/47288292182/jobs?per_page=100')['jobs']
+          if sorted((job['name'], job['conclusion']) for job in ci)!=[('exact-head (macos-latest)','success'),('exact-head (ubuntu-latest)','success')]:
+              raise SystemExit('Both verified CI jobs must pass')
+          marker={'issue':28,'pr':29,'ci_run':47288292182,'merge_sha':revision,'application':'SuperAgent-issue-28'}
+          existing=api('/deployments?environment='+environment+'&per_page=100')
+          if len(existing)>1:raise SystemExit('Multiple existing deployments; inspect before retry')
+          if existing:
+              deployment=existing[0]
+          else:
+              deployment=api('/deployments',{'ref':revision,'environment':environment,'auto_merge':False,'required_contexts':[],'transient_environment':True,'production_environment':False,'description':'SuperAgent Issue 28 · public waitlist test','payload':marker})
+          if deployment.get('sha')!=revision or deployment.get('environment')!=environment or deployment.get('payload')!=marker or not isinstance(deployment.get('id'),int):
+              raise SystemExit('Deployment belongs to a different activity')
+          path='/deployments/'+str(deployment['id'])+'/statuses'; statuses=api(path+'?per_page=100')
+          log='https://github.com/'+repo+'/actions/runs/'+os.environ['GITHUB_RUN_ID']
+          if not statuses:
+              api(path,{'state':'success','environment':environment,'environment_url':url,'log_url':log,'description':'Exact merge provisioned, tested and verified over HTTPS','auto_inactive':False})
+          for _ in range(5):
+              statuses=api(path+'?per_page=100')
+              if statuses:break
+              time.sleep(1)
+          if len(statuses)!=1 or statuses[0]['state']!='success' or statuses[0]['environment_url']!=url or not statuses[0]['log_url'].startswith('https://github.com/'+repo+'/actions/runs/'):
+              raise SystemExit('Deployment status is missing or ambiguous; inspect before retry')
+          print(json.dumps({'issue':28,'pr':29,'mergeSha':revision,'deploymentId':deployment['id'],'statusId':statuses[0]['id'],'environment_url':url,'log_url':statuses[0]['log_url']},ensure_ascii=False))
+          PYTHON
