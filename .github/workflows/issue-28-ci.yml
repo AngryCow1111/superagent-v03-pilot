@@ -1,0 +1,44 @@
+name: Issue 28 waitlist acceptance
+on:
+  pull_request:
+    branches: [task/t32-issue-28-pilot]
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [task/t32-issue-28-pilot]
+    paths: [.github/pilot/issue-28-ci-request]
+permissions:
+  contents: read
+jobs:
+  exact-head:
+    if: github.event_name == 'push' || (github.event.pull_request.number == 29 && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      TARGET_SHA: ${{ github.event.pull_request.head.sha || '479db042a035664d2dbd740d5e63105e396cf9d3' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.TARGET_SHA }}
+          persist-credentials: false
+      - name: Verify checkout and business behavior
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          node --test test/eligibility.test.mjs test/refund-info.test.mjs
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {selectWaitlist} from './src/eligibility.mjs';
+          const rows = [{name:'A',score:71},{name:'B',score:95},{name:'C',score:95}];
+          const original = structuredClone(rows);
+          for (const seats of [-2,-1,0]) assert.deepEqual(selectWaitlist(rows,seats), []);
+          assert.deepEqual(selectWaitlist(rows,1),[rows[1]]);
+          assert.deepEqual(selectWaitlist(rows,2),[rows[1],rows[2]]);
+          assert.deepEqual(selectWaitlist(rows,9),[rows[1],rows[2],rows[0]]);
+          assert.deepEqual(rows,original);
+          console.log('PASS -2/-1/0/1/2/9, stable ties, unchanged input',process.env.TARGET_SHA);
+          JS
